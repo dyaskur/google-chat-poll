@@ -94,7 +94,6 @@ export default class TaskHandler {
     const text = `<users/all>, The poll with the topic *${this.event.state!.topic}*  is reaching its finale. Please wrap up your voting now.`;
 
     const request = {
-      name: this.event.id,
       parent: this.event.space!.name,
       messageReplyOption: 'REPLY_MESSAGE_FALLBACK_TO_NEW_THREAD',
       requestBody: {

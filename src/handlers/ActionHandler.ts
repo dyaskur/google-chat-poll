@@ -1,7 +1,14 @@
 import {chat_v1 as chatV1} from '@googleapis/chat';
 import BaseHandler from './BaseHandler';
 import NewPollFormCard from '../cards/NewPollFormCard';
-import {addOptionToState, getConfigFromInput, getStateFromCard, getStateFromMessageId} from '../helpers/state';
+import {
+  addOptionToState,
+  getConfigFromInput,
+  getStateFromCard,
+  getStateFromMessageId,
+  isPollClosed,
+  validateNewOption,
+} from '../helpers/state';
 import {callMessageApi} from '../helpers/api';
 import {createDialogActionResponse, createStatusActionResponse} from '../helpers/response';
 import PollCard from '../cards/PollCard';
@@ -123,9 +130,15 @@ export default class ActionHandler extends BaseHandler implements PollAction {
     const userName = this.event.user?.displayName ?? '';
     const voter: Voter = {uid: userId, name: userName};
     const state = this.getEventPollState();
+    if (!isValidChoice(choice, state)) {
+      throw new Error('Index Out of Bounds');
+    }
 
-    // Add or update the user's selected option
-    state.votes = saveVotes(choice, voter, state);
+    // Add or update the user's selected option, unless the poll is closed.
+    // A closed poll is just re-rendered so the user sees its final state.
+    if (!isPollClosed(state)) {
+      state.votes = saveVotes(choice, voter, state);
+    }
     const card = new PollCard(state, this.getUserTimezone());
     return {
       thread: this.event.message?.thread,
@@ -157,7 +170,12 @@ export default class ActionHandler extends BaseHandler implements PollAction {
     } else {
       state = this.getEventPollState();
     }
-
+    if (!isValidChoice(choice, state)) {
+      throw new Error('Index Out of Bounds');
+    }
+    if (isPollClosed(state)) {
+      return createStatusActionResponse('This poll is already closed', 'FAILED_PRECONDITION');
+    }
 
     // Add or update the user's selected option
     state.votes = saveVotes(choice, voter, state);
@@ -195,6 +213,10 @@ export default class ActionHandler extends BaseHandler implements PollAction {
     const state = this.getEventPollState();
     const formValues = this.event.common?.formInputs;
     const optionValue = formValues?.['value']?.stringInputs?.value?.[0]?.trim() ?? '';
+    const validationError = validateNewOption(optionValue, state);
+    if (validationError) {
+      return createStatusActionResponse(validationError, 'INVALID_ARGUMENT');
+    }
     addOptionToState(optionValue, state, userName);
 
     const cardMessage = new PollCard(state, this.getUserTimezone()).createMessage();
@@ -239,7 +261,7 @@ export default class ActionHandler extends BaseHandler implements PollAction {
       updateMask: 'cardsV2',
     };
 
-    if (state.type !== ClosableType.CLOSEABLE_BY_ANYONE && state.author?.name !== this.event.user?.name) {
+    if (!this.canClose(state)) {
       return createStatusActionResponse('This poll can not be closed by you', 'PERMISSION_DENIED');
     }
 
@@ -261,7 +283,7 @@ export default class ActionHandler extends BaseHandler implements PollAction {
 
   closePollForm() {
     const state = this.getEventPollState();
-    if (state.type === ClosableType.CLOSEABLE_BY_ANYONE || state.author?.name === this.event.user?.name) {
+    if (this.canClose(state)) {
       return createDialogActionResponse(new ClosePollFormCard(state, this.getUserTimezone()).create());
     }
 
@@ -273,7 +295,21 @@ export default class ActionHandler extends BaseHandler implements PollAction {
     return createDialogActionResponse(new MessageDialogCard(dialogConfig).create());
   }
 
+  /**
+   * Whether the current user may close (or schedule closing) this poll.
+   *
+   * @param {PollState} state - the poll state
+   * @returns {boolean} true if the user is allowed
+   */
+  canClose(state: PollState): boolean {
+    return state.type === ClosableType.CLOSEABLE_BY_ANYONE || state.author?.name === this.event.user?.name;
+  }
+
   async scheduleClosePoll(): Promise<chatV1.Schema$Message> {
+    const currentState = this.getEventPollState();
+    if (!this.canClose(currentState)) {
+      return createStatusActionResponse('This poll can not be closed by you', 'PERMISSION_DENIED');
+    }
     const formValues: PollFormInputs = this.event.common!.formInputs! as PollFormInputs;
     const config = getConfigFromInput(formValues);
 
@@ -288,7 +324,7 @@ export default class ActionHandler extends BaseHandler implements PollAction {
     config.autoClose = true;
     await createAutoCloseTask(config, messageId);
 
-    const state = this.getEventPollState();
+    const state = currentState;
     state.closedTime = utcClosedTime;
     const cardMessage = new PollCard(state, this.getUserTimezone()).createMessage();
 
@@ -309,6 +345,9 @@ export default class ActionHandler extends BaseHandler implements PollAction {
 
   scheduleClosePollForm() {
     const state = this.getEventPollState();
+    if (!this.canClose(state)) {
+      return createStatusActionResponse('This poll can not be closed by you', 'PERMISSION_DENIED');
+    }
     return createDialogActionResponse(new ScheduleClosePollFormCard(state, this.getUserTimezone()).create());
   }
 
@@ -321,4 +360,15 @@ export default class ActionHandler extends BaseHandler implements PollAction {
     const config = getConfigFromInput(formValues);
     return createDialogActionResponse(new NewPollFormCard(config, this.getUserTimezone()).create());
   }
+}
+
+/**
+ * Whether the choice index from a button click points at an existing option.
+ *
+ * @param {number} choice - parsed choice index
+ * @param {PollState} state - the poll state
+ * @returns {boolean} true when the index is valid
+ */
+function isValidChoice(choice: number, state: PollState): boolean {
+  return Number.isInteger(choice) && choice >= 0 && choice < state.choices.length;
 }

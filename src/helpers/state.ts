@@ -21,6 +21,40 @@ export function addOptionToState(option: string, state: PollState, creator = '')
   }
 }
 
+/**
+ * Whether the poll is closed (its close time has passed).
+ *
+ * @param {PollState} state - the poll state
+ * @returns {boolean} true when the poll no longer accepts votes or options
+ */
+export function isPollClosed(state: PollState): boolean {
+  return !!state.closedTime && state.closedTime <= Date.now();
+}
+
+/**
+ * Validate a new option before it is added to the poll.
+ *
+ * @param {string} option - the trimmed option text
+ * @param {PollState} state - the current poll state
+ * @returns {string|null} a user-facing error, or null when the option is valid
+ */
+export function validateNewOption(option: string, state: PollState): string | null {
+  if (isPollClosed(state)) {
+    return 'This poll is already closed';
+  }
+  if (!state.optionable) {
+    return 'This poll does not allow adding options';
+  }
+  if (!option) {
+    return 'Option can not be empty';
+  }
+  const normalized = option.toLowerCase();
+  if (state.choices.some((choice) => choice.trim().toLowerCase() === normalized)) {
+    return 'This option already exists';
+  }
+  return null;
+}
+
 export function getStateFromCard(event: chatV1.Schema$DeprecatedEvent) {
   const card = event.message?.cardsV2?.[0]?.card as chatV1.Schema$GoogleAppsCardV1Card;
   if (!card) {

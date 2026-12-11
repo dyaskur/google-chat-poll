@@ -1,3 +1,4 @@
+import {isPollClosed} from '../helpers/state';
 import BaseCard from './BaseCard';
 import {ClosableType, LocaleTimezone, PollState, Voter} from '../helpers/interfaces';
 import {chat_v1 as chatV1} from '@googleapis/chat';
@@ -252,6 +253,6 @@ export default class PollCard extends BaseCard {
   }
 
   private isClosed(): boolean {
-    return !!this.state.closedTime && this.state.closedTime <= Date.now();
+    return isPollClosed(this.state);
   }
 }

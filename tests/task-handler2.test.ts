@@ -43,7 +43,7 @@ describe('remind_all', () => {
       name: '123',
     });
     expect(yaskur.callMessageApi).toHaveBeenCalledWith('create', expect.objectContaining({
-      'name': '123',
+      'parent': 'spaces/ntf08kAAAAE',
       'messageReplyOption': 'REPLY_MESSAGE_FALLBACK_TO_NEW_THREAD',
     }));
   });

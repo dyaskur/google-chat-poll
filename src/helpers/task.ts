@@ -5,7 +5,7 @@ import {REMIND_BEFORE_CLOSE_MS} from '../config/default';
 
 const client = new CloudTasksClient();
 
-export async function createTask(payload: string, scheduleInSeconds: number) {
+export async function createTask(payload: string, scheduleInMs: number) {
   const project = process.env.GCP_PROJECT;
   const queue = process.env.QUEUE_NAME;
   const location = process.env.FUNCTION_REGION;
@@ -28,7 +28,7 @@ export async function createTask(payload: string, scheduleInSeconds: number) {
 
   // The time when the task is scheduled to be attempted.
   task.scheduleTime = {
-    seconds: scheduleInSeconds / 1000,
+    seconds: Math.floor(scheduleInMs / 1000),
   };
 
   const request: google.cloud.tasks.v2.ICreateTaskRequest = {parent: parent, task: task};

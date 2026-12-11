@@ -75,7 +75,8 @@ it('should add a new option to the poll state and return an "OK" status message'
   };
 
   // Mock getEventPollState function
-  const getEventPollStateMock = jest.fn().mockReturnValue({choices: [], choiceCreator: {}});
+  const getEventPollStateMock = jest.fn()
+    .mockImplementation(() => ({choices: [], choiceCreator: {}, optionable: true}));
 
   // Create instance of ActionHandler
   const actionHandler = new ActionHandler(event);
@@ -468,7 +469,7 @@ describe('recordVote', () => {
       common: {
         parameters: {
           index: '1',
-          state: '{"votes": {"0": [{"uid": "userId", "name": "userName"}]}, "anon": false}',
+          state: '{"choices": ["a", "b"], "votes": {"0": [{"uid": "userId", "name": "userName"}]}, "anon": false}',
         },
       },
       user: {
@@ -495,6 +496,7 @@ describe('recordVote', () => {
       cardsV2: ['card'],
     };
     const expectedPollState = {
+      choices: ['a', 'b'],
       votes: {
         '0': [{uid: 'userId', name: 'userName'}],
         '1': [{uid: 'userId2', name: 'userName2'}],
@@ -504,6 +506,7 @@ describe('recordVote', () => {
     expect(mockCreateCardWithId).toHaveBeenCalled();
     expect(response).toEqual(expectedResponse);
     expect(actionHandler.getEventPollState()).toEqual({
+      choices: ['a', 'b'],
       votes: {
         '0': [{uid: 'userId', name: 'userName'}],
       }, anon: false,
@@ -615,7 +618,10 @@ describe('scheduleClosePoll', () => {
       author: {name: 'creator', displayName: 'creator test user'},
     };
     // Create an instance of ActionHandler
-    const actionHandler = new ActionHandler({common: {invokedFunction: 'schedule_close_poll_form'}});
+    const actionHandler = new ActionHandler({
+      common: {invokedFunction: 'schedule_close_poll_form'},
+      user: {name: 'creator'},
+    });
 
     actionHandler.getEventPollState = jest.fn().mockReturnValue(state);
 
@@ -639,7 +645,7 @@ describe('scheduleClosePoll', () => {
       },
       message: {'name': 'anu'},
     });
-    actionHandler.getEventPollState = jest.fn();
+    actionHandler.getEventPollState = jest.fn().mockReturnValue({type: ClosableType.CLOSEABLE_BY_ANYONE});
 
     process.env.GCP_PROJECT = 'test-project';
     process.env.QUEUE_NAME = 'test-queue';
@@ -647,7 +653,7 @@ describe('scheduleClosePoll', () => {
     // Call the process method
     await actionHandler.process();
 
-    expect(actionHandler.getEventPollState).not.toHaveBeenCalled();
+    expect(mockUpdate).not.toHaveBeenCalled();
     // since the schedule date is in the past, the form will show again
     expect(ScheduleClosePollFormCard).toHaveBeenCalled();
     expect(mockScheduleCreateClosePollFormCard).toHaveBeenCalled();
@@ -667,6 +673,7 @@ it('should update message if close_schedule_time is correct', async () => {
       userLocale: dummyLocalTimezone.locale,
     },
     message: {'name': 'anu'},
+    user: {name: 'creator'},
   });
 
   const state = {
@@ -698,6 +705,7 @@ it('voteForm action', async () => {
   const state = {
     type: ClosableType.CLOSEABLE_BY_CREATOR,
     author: {name: 'creator'},
+    choices: ['a', 'b'],
     votes: {},
   };
   const event = {
@@ -738,4 +746,75 @@ it('switchVote action', async () => {
   await expect(async () => {
     await actionHandler.voteForm();
   }).rejects.toThrowError('Index Out of Bounds');
+});
+
+describe('server-side guards', () => {
+  const baseEvent = (extra = {}) => ({
+    user: {name: 'users/voter', displayName: 'Voter'},
+    common: {parameters: {index: '0'}},
+    message: {
+      name: 'spaces/a/messages/b',
+      thread: {name: 'spaces/a/threads/t'},
+      cardsV2: [{cardId: 'card', card: {}}],
+    },
+    ...extra,
+  });
+
+  it('does not record a vote on a closed poll', () => {
+    const state = {choices: ['a', 'b'], votes: {}, closedTime: Date.now() - 1000};
+    const actionHandler = new ActionHandler(baseEvent());
+    actionHandler.getEventPollState = jest.fn().mockReturnValue(state);
+    actionHandler.recordVote();
+    expect(state.votes).toEqual({});
+    expect(PollCard).toHaveBeenCalledWith(state, DEFAULT_LOCALE_TIMEZONE);
+  });
+
+  it.each(['-1', '2', 'abc'])('rejects an invalid vote index %s', (index) => {
+    const state = {choices: ['a', 'b'], votes: {}};
+    const actionHandler = new ActionHandler(baseEvent({common: {parameters: {index}}}));
+    actionHandler.getEventPollState = jest.fn().mockReturnValue(state);
+    expect(() => actionHandler.recordVote()).toThrow('Index Out of Bounds');
+    expect(state.votes).toEqual({});
+  });
+
+  it('rejects a vote from the dialog on a closed poll', async () => {
+    const state = {choices: ['a', 'b'], votes: {}, closedTime: Date.now() - 1000};
+    const actionHandler = new ActionHandler(baseEvent());
+    actionHandler.getEventPollState = jest.fn().mockReturnValue(state);
+    const result = await actionHandler.voteForm();
+    expect(result).toEqual(createStatusActionResponse('This poll is already closed', 'FAILED_PRECONDITION'));
+    expect(mockUpdate).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['', {choices: ['a'], optionable: true}, 'Option can not be empty'],
+    ['A', {choices: ['a'], optionable: true}, 'This option already exists'],
+    ['c', {choices: ['a'], optionable: false}, 'This poll does not allow adding options'],
+    ['c', {choices: ['a'], optionable: true, closedTime: Date.now() - 1000}, 'This poll is already closed'],
+  ])('rejects adding option "%s"', async (value, state, message) => {
+    const actionHandler = new ActionHandler(baseEvent({
+      common: {formInputs: {value: {stringInputs: {value: [value]}}}},
+    }));
+    actionHandler.getEventPollState = jest.fn().mockReturnValue(state);
+    const result = await actionHandler.saveOption();
+    expect(result).toEqual(createStatusActionResponse(message, 'INVALID_ARGUMENT'));
+    expect(state.choices).toEqual(['a']);
+    expect(mockUpdate).not.toHaveBeenCalled();
+  });
+
+  it('does not let a non-creator schedule closing a creator-only poll', async () => {
+    const state = {type: ClosableType.CLOSEABLE_BY_CREATOR, author: {name: 'users/creator'}};
+    const denied = createStatusActionResponse('This poll can not be closed by you', 'PERMISSION_DENIED');
+
+    const formHandler = new ActionHandler(baseEvent());
+    formHandler.getEventPollState = jest.fn().mockReturnValue(state);
+    expect(formHandler.scheduleClosePollForm()).toEqual(denied);
+
+    const submitHandler = new ActionHandler(baseEvent({
+      common: {formInputs: {close_schedule_time: {dateTimeInput: {msSinceEpoch: `${Date.now() + 3600000}`}}}},
+    }));
+    submitHandler.getEventPollState = jest.fn().mockReturnValue(state);
+    expect(await submitHandler.scheduleClosePoll()).toEqual(denied);
+    expect(mockUpdate).not.toHaveBeenCalled();
+  });
 });
