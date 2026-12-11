@@ -58,7 +58,7 @@ export default class ScheduleClosePollFormCard extends ClosePollFormCard {
     widgets.push(
       {
         'decoratedText': {
-          'text': 'Auto mention <b>@all</b> on 5 minutes before poll closed',
+          'text': 'Auto mention <b>@all</b> 7 minutes before the poll closes',
           'bottomLabel': 'This is to ensure that other users do not forget to vote before the poll is closed.',
           'switchControl': {
             'controlType': 'SWITCH',
