@@ -320,9 +320,7 @@ export default class ActionHandler extends BaseHandler implements PollAction {
       return createDialogActionResponse(dialog);
     }
     config.closedTime = utcClosedTime;
-    const messageId = this.event.message!.name!;
     config.autoClose = true;
-    await createAutoCloseTask(config, messageId);
 
     const state = currentState;
     state.closedTime = utcClosedTime;
@@ -333,14 +331,22 @@ export default class ActionHandler extends BaseHandler implements PollAction {
       requestBody: cardMessage,
       updateMask: 'cardsV2',
     };
+    // Save the new schedule in the message before creating the tasks: a task that is
+    // already due could otherwise run first, read the old closedTime and be skipped as stale.
     const apiResponse = await callMessageApi('update', request);
-    if (apiResponse.status === 200) {
-      return createStatusActionResponse('Poll is scheduled to close', 'OK');
-    } else if (apiResponse.status === 444) {
+    if (apiResponse.status === 444) {
       return createStatusActionResponse('Your admin need allow you using 3rd party application', 'UNKNOWN');
-    } else {
+    } else if (apiResponse.status !== 200) {
       return createStatusActionResponse('Failed to schedule close poll. Unknown reason', 'UNKNOWN');
     }
+
+    try {
+      await createAutoCloseTask(config, this.event.message!.name!);
+    } catch (error) {
+      console.error('Failed to create auto close task', error);
+      return createStatusActionResponse('Failed to schedule close poll. Unknown reason', 'UNKNOWN');
+    }
+    return createStatusActionResponse('Poll is scheduled to close', 'OK');
   }
 
   scheduleClosePollForm() {

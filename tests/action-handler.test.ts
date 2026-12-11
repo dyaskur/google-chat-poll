@@ -6,6 +6,7 @@ import ClosePollFormCard, {mockCreateClosePollFormCard} from '../src/cards/Close
 import ScheduleClosePollFormCard, {mockScheduleCreateClosePollFormCard} from '../src/cards/ScheduleClosePollFormCard';
 
 import ActionHandler from '../src/handlers/ActionHandler';
+import * as taskHelper from '../src/helpers/task';
 // @ts-ignore: dummy test
 import dummyAddOptionForm from './json/add_option_form.json';
 import {mockCreate, mockGoogleAuth, mockUpdate} from './mocks';
@@ -816,5 +817,56 @@ describe('server-side guards', () => {
     submitHandler.getEventPollState = jest.fn().mockReturnValue(state);
     expect(await submitHandler.scheduleClosePoll()).toEqual(denied);
     expect(mockUpdate).not.toHaveBeenCalled();
+  });
+});
+
+describe('scheduleClosePoll ordering', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  const makeHandler = () => {
+    const actionHandler = new ActionHandler({
+      common: {
+        invokedFunction: 'schedule_close_poll',
+        formInputs: {close_schedule_time: {dateTimeInput: {msSinceEpoch: `${Date.now() + 3600000}`}}},
+      },
+      message: {name: 'spaces/a/messages/b'},
+      user: {name: 'users/creator'},
+    });
+    actionHandler.getEventPollState = jest.fn().mockReturnValue({
+      type: ClosableType.CLOSEABLE_BY_CREATOR, author: {name: 'users/creator'}, choices: ['a'],
+    });
+    return actionHandler;
+  };
+
+  it('saves the new schedule in the message before creating the tasks', async () => {
+    const order: string[] = [];
+    mockUpdate.mockImplementation(async () => {
+      order.push('update');
+      return {status: 200};
+    });
+    const taskSpy = jest.spyOn(taskHelper, 'createAutoCloseTask').mockImplementation(async () => {
+      order.push('task');
+    });
+    const result = await makeHandler().scheduleClosePoll();
+    expect(order).toEqual(['update', 'task']);
+    expect(taskSpy).toHaveBeenCalledWith(expect.objectContaining({autoClose: true}), 'spaces/a/messages/b');
+    expect(result).toEqual(createStatusActionResponse('Poll is scheduled to close', 'OK'));
+  });
+
+  it('does not create tasks when the message update fails', async () => {
+    mockUpdate.mockResolvedValue({status: 500});
+    const taskSpy = jest.spyOn(taskHelper, 'createAutoCloseTask').mockResolvedValue(undefined);
+    const result = await makeHandler().scheduleClosePoll();
+    expect(taskSpy).not.toHaveBeenCalled();
+    expect(result).toEqual(createStatusActionResponse('Failed to schedule close poll. Unknown reason', 'UNKNOWN'));
+  });
+
+  it('reports a failure when the task can not be created', async () => {
+    mockUpdate.mockResolvedValue({status: 200});
+    jest.spyOn(taskHelper, 'createAutoCloseTask').mockRejectedValue(new Error('Missing env'));
+    const result = await makeHandler().scheduleClosePoll();
+    expect(result).toEqual(createStatusActionResponse('Failed to schedule close poll. Unknown reason', 'UNKNOWN'));
   });
 });
