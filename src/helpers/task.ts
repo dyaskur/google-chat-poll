@@ -1,6 +1,7 @@
 import {CloudTasksClient} from '@google-cloud/tasks';
 import {google} from '@google-cloud/tasks/build/protos/protos';
 import {PollForm, TaskEvent} from './interfaces';
+import {REMIND_BEFORE_CLOSE_MS} from '../config/default';
 
 const client = new CloudTasksClient();
 
@@ -42,7 +43,7 @@ export async function createAutoCloseTask(config: PollForm, messageId: string) {
     await createTask(JSON.stringify(taskPayload), config.closedTime);
     if (config.autoMention) {
       const taskPayload: TaskEvent = {'id': messageId, 'action': 'remind_all', 'type': 'TASK'};
-      await createTask(JSON.stringify(taskPayload), config.closedTime - 420000);
+      await createTask(JSON.stringify(taskPayload), config.closedTime - REMIND_BEFORE_CLOSE_MS);
     }
   }
 }

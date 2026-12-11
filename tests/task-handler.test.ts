@@ -125,3 +125,41 @@ describe('process', () => {
     });
   });
 });
+
+describe('rescheduled close', () => {
+  it('should skip a stale close task when the poll was rescheduled to a later time', async () => {
+    const closedTime = Date.now() + 3600000;
+    const currentState = {closedTime};
+    jest.spyOn(TaskHandler.prototype, 'getStateFromMessageId').mockResolvedValue(currentState);
+    jest.spyOn(yaskur, 'callMessageApi').mockResolvedValue({status: 200});
+
+    const taskHandler = new TaskHandler({id: '123', action: 'close_poll', type: 'TASK'});
+    await taskHandler.process();
+
+    expect(currentState.closedTime).toBe(closedTime);
+    expect(currentState.closedBy).toBeUndefined();
+    expect(yaskur.callMessageApi).not.toHaveBeenCalled();
+  });
+
+  it('should skip a stale remind task when the poll was rescheduled to a later time', async () => {
+    const currentState = {closedTime: Date.now() + 3600000, topic: 'topic'};
+    jest.spyOn(TaskHandler.prototype, 'getStateFromMessageId').mockResolvedValue(currentState);
+    jest.spyOn(yaskur, 'callMessageApi').mockResolvedValue({status: 200});
+
+    const taskHandler = new TaskHandler({id: '123', action: 'remind_all', type: 'TASK'});
+    await taskHandler.process();
+
+    expect(yaskur.callMessageApi).not.toHaveBeenCalled();
+  });
+
+  it('should skip the remind task when the poll was already closed manually', async () => {
+    const currentState = {closedTime: Date.now() + 400000, closedBy: 'someone', topic: 'topic'};
+    jest.spyOn(TaskHandler.prototype, 'getStateFromMessageId').mockResolvedValue(currentState);
+    jest.spyOn(yaskur, 'callMessageApi').mockResolvedValue({status: 200});
+
+    const taskHandler = new TaskHandler({id: '123', action: 'remind_all', type: 'TASK'});
+    await taskHandler.process();
+
+    expect(yaskur.callMessageApi).not.toHaveBeenCalled();
+  });
+});

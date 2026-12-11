@@ -2,6 +2,7 @@ import {PollState, TaskEvent} from '../helpers/interfaces';
 import {callMessageApi} from '../helpers/api';
 import {getStateFromCardName} from '../helpers/state';
 import PollCard from '../cards/PollCard';
+import {REMIND_BEFORE_CLOSE_MS, TASK_EARLY_TOLERANCE_MS} from '../config/default';
 
 export default class TaskHandler {
   event: TaskEvent;
@@ -31,7 +32,14 @@ export default class TaskHandler {
       return;
     }
 
-    if (!this.event.state!.closedTime || this.event.state!.closedTime > Date.now()) {
+    const closedTime = this.event.state!.closedTime;
+    if (closedTime && closedTime > Date.now() + TASK_EARLY_TOLERANCE_MS) {
+      // The close was rescheduled to a later time; this task is stale.
+      console.log('Skipping stale close task, poll is scheduled to close at', closedTime);
+      return;
+    }
+
+    if (!closedTime || closedTime > Date.now()) {
       this.event.state!.closedTime = Date.now();
     }
 
@@ -44,9 +52,16 @@ export default class TaskHandler {
   }
 
   private async handleRemindAllAction(): Promise<void> {
-    if (this.event.state!.closedTime && this.event.state!.closedTime > Date.now()) {
-      await this.remindAll();
+    const closedTime = this.event.state!.closedTime;
+    if (this.event.state!.closedBy || !closedTime || closedTime <= Date.now()) {
+      return;
     }
+    if (closedTime - Date.now() > REMIND_BEFORE_CLOSE_MS + TASK_EARLY_TOLERANCE_MS) {
+      // The close was rescheduled to a later time; this reminder is stale.
+      console.log('Skipping stale remind task, poll is scheduled to close at', closedTime);
+      return;
+    }
+    await this.remindAll();
   }
 
   async getStateFromMessageId(): Promise<PollState> {
